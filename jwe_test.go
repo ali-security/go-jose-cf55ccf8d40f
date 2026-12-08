@@ -24,6 +24,7 @@ import (
 	"crypto/x509"
 	"math/big"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,9 @@ func TestCompactParseJWE(t *testing.T) {
 		"######.dGVzdA.dGVzdA.dGVzdA.dGVzdA",
 		// Missing alc/enc params
 		"e30.dGVzdA.dGVzdA.dGVzdA.dGVzdA",
+		// Too many parts
+		"eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkExMjhHQ00ifQ.dGVzdA.dGVzdA.dGVzdA.dGVzdA.....................................",
+		"eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkExMjhHQ00ifQ.dGVzdA.dGVzdA.dGVzdA.dGVzdA.dGVzdA.dGVzdA.dGVzdA................",
 	}
 
 	for _, msg := range failures {
@@ -62,6 +66,23 @@ func TestCompactParseJWE(t *testing.T) {
 		if err == nil {
 			t.Error("Able to parse invalid message", msg)
 		}
+	}
+}
+
+func TestCompactParseJWEManySeparators(t *testing.T) {
+	// A compact JWE with a huge number of separators must be rejected without
+	// allocating memory proportional to the number of separators.
+	input := "eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkExMjhHQ00ifQ.dGVzdA.dGVzdA.dGVzdA.dGVzdA" + strings.Repeat(".", 1<<20)
+
+	var err error
+	allocated := bytesAllocated(func() {
+		_, err = parseEncryptedCompact(input)
+	})
+	if err == nil {
+		t.Error("Able to parse invalid message")
+	}
+	if allocated > 1<<20 {
+		t.Errorf("parsing a compact JWE with too many parts allocated %d bytes", allocated)
 	}
 }
 

@@ -18,9 +18,12 @@ package jose
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"reflect"
@@ -166,15 +169,27 @@ func TestSignerWithBrokenRand(t *testing.T) {
 
 	defer resetRandReader()
 
+	// Since Go 1.20, crypto/rsa PKCS#1 v1.5 signing is deterministic and never
+	// reads the random source, so a broken rand cannot make RS* signing fail.
+	digest := sha256.Sum256([]byte("probe"))
+	_, probeErr := rsa.SignPKCS1v15(bytes.NewReader([]byte{}), rsaTestKey, crypto.SHA256, digest[:])
+	pkcs1v15IgnoresRand := probeErr == nil
+
 	for _, alg := range sigAlgs {
-		signingKey, verificationKey := GenerateSigningTestKey(alg)
-		for i, getReader := range readers {
-			RandReader = getReader()
-			err := RoundtripJWS(alg, serializer, corrupter, signingKey, verificationKey, "test_nonce")
-			if err == nil {
-				t.Error("signer should fail if rand is broken", alg, i)
+		alg := alg
+		t.Run(string(alg), func(t *testing.T) {
+			if pkcs1v15IgnoresRand && (alg == RS256 || alg == RS384 || alg == RS512) {
+				t.Skip("crypto/rsa PKCS#1 v1.5 signing ignores the random source on this Go version (Go >= 1.20)")
 			}
-		}
+			signingKey, verificationKey := GenerateSigningTestKey(alg)
+			for i, getReader := range readers {
+				RandReader = getReader()
+				err := RoundtripJWS(alg, serializer, corrupter, signingKey, verificationKey, "test_nonce")
+				if err == nil {
+					t.Error("signer should fail if rand is broken", alg, i)
+				}
+			}
+		})
 	}
 }
 

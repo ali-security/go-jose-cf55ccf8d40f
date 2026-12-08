@@ -1,0 +1,60 @@
+name: seal-build
+
+# Build-and-pack only: the test suite runs on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.20'
+          cache: false
+
+      - name: Pack module zip
+        run: |
+          # Module tree as published: the repo without git metadata and without
+          # this sealing-only workflow directory.
+          mkdir -p "$RUNNER_TEMP/module" out
+          rsync -a --exclude=.git --exclude=.github src/ "$RUNNER_TEMP/module/"
+          mkdir -p "$RUNNER_TEMP/packer"
+          cat > "$RUNNER_TEMP/packer/main.go" <<'EOF'
+          package main
+
+          import (
+          	"os"
+
+          	"golang.org/x/mod/module"
+          	"golang.org/x/mod/zip"
+          )
+
+          func main() {
+          	f, err := os.Create(os.Args[4])
+          	if err != nil {
+          		panic(err)
+          	}
+          	defer f.Close()
+          	mv := module.Version{Path: os.Args[2], Version: os.Args[3]}
+          	if err := zip.CreateFromDir(f, mv, os.Args[1]); err != nil {
+          		panic(err)
+          	}
+          }
+          EOF
+          cd "$RUNNER_TEMP/packer"
+          go mod init packer
+          go get golang.org/x/mod@v0.14.0
+          go run . "$RUNNER_TEMP/module" github.com/go-jose/go-jose v2.6.2+incompatible "$GITHUB_WORKSPACE/out/v2.6.2+incompatible.zip"
+          unzip -l "$GITHUB_WORKSPACE/out/v2.6.2+incompatible.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-module-zip
+          path: out/v2.6.2+incompatible.zip
+          if-no-files-found: error

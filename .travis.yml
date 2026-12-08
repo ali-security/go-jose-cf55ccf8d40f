@@ -4,42 +4,44 @@ sudo: false
 
 matrix:
   fast_finish: true
-  allow_failures:
-    - go: tip
 
 go:
 - '1.14.x'
 - '1.15.x'
-- tip
+- '1.21.x'
 
-go_import_path: gopkg.in/square/go-jose.v2
+go_import_path: gopkg.in/go-jose/go-jose.v2
+
+env:
+  global:
+  - GO111MODULE=on
+  - GOFLAGS=-mod=mod
 
 before_script:
 - export PATH=$HOME/.local/bin:$PATH
 
 before_install:
-# Install encrypted gitcookies to get around bandwidth-limits
-# that is causing Travis-CI builds to fail. For more info, see
-# https://github.com/golang/go/issues/12933
-- openssl aes-256-cbc -K $encrypted_1528c3c2cafd_key -iv $encrypted_1528c3c2cafd_iv -in .gitcookies.sh.enc -out .gitcookies.sh -d || true
-- bash .gitcookies.sh || true
-- go get github.com/wadey/gocovmerge
-- go get github.com/mattn/goveralls
-- go get github.com/stretchr/testify/assert
-- go get github.com/stretchr/testify/require
-- go get github.com/google/go-cmp/cmp
-- go get golang.org/x/tools/cmd/cover || true
-- go get code.google.com/p/go.tools/cmd/cover || true
+# The tree has no go.mod: resolve the test/tool dependencies as a throwaway
+# module pinned to versions that still build on the oldest Go leg.
+- go mod init gopkg.in/go-jose/go-jose.v2
+- go get github.com/stretchr/testify@v1.7.0 github.com/google/go-cmp@v0.5.9 golang.org/x/crypto@v0.0.0-20200622213623-75b288015ac9 gopkg.in/alecthomas/kingpin.v2@v2.2.6 github.com/alecthomas/template@v0.0.0-20190718012654-fb15b899a751 github.com/alecthomas/units@v0.0.0-20211218093645-b94a6e3cc137
 - pip install cram --user
 
+install:
+- go mod download
+
 script:
-- go test . -v -covermode=count -coverprofile=profile.cov
-- go test ./cipher -v -covermode=count -coverprofile=cipher/profile.cov
-- go test ./jwt -v -covermode=count -coverprofile=jwt/profile.cov
-- go test ./json -v # no coverage for forked encoding/json package
+- set -o pipefail
+- go test . -v -covermode=count -coverprofile=profile.cov 2>&1 | tee -a $HOME/gotest.log
+- go test ./cipher -v -covermode=count -coverprofile=cipher/profile.cov 2>&1 | tee -a $HOME/gotest.log
+- go test ./jwt -v -covermode=count -coverprofile=jwt/profile.cov 2>&1 | tee -a $HOME/gotest.log
+- go test ./json -v 2>&1 | tee -a $HOME/gotest.log # no coverage for forked encoding/json package
 - cd jose-util && go build && PATH=$PWD:$PATH cram -v jose-util.t # cram tests jose-util
 - cd ..
-
-after_success:
-- gocovmerge *.cov */*.cov > merged.coverprofile
-- $HOME/gopath/bin/goveralls -coverprofile merged.coverprofile -service=travis-ci
+- echo "go test summary - passed=$(grep -c -- '--- PASS' $HOME/gotest.log) failed=$(grep -c -- '--- FAIL' $HOME/gotest.log) skipped=$(grep -c -- '--- SKIP' $HOME/gotest.log)"
+- |
+  if grep -q -- '--- SKIP' $HOME/gotest.log; then
+    awk '/=== RUN/{name=$3; msg[name]=""; next} /^ +[A-Za-z0-9_]+\.go:[0-9]+: /{sub(/^ +/, ""); msg[name]=$0; next} /--- SKIP:/{print "SKIPPED " $3 " - reason: " msg[$3]}' $HOME/gotest.log
+  else
+    echo "skipped tests - none"
+  fi
